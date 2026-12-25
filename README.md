@@ -62,6 +62,7 @@ Deploy your own instance (the [Dockerfile](Dockerfile) works on Fly.io and simil
 | `get_personal_activity` | What did I record this month? |
 | `get_exercise_1rm` / `find_exercise_1rm` / `get_exercise_rm_progression` | What is my Back Squat 1RM, and how has it progressed? |
 | `prepare_exercise_result` / `execute_exercise_result` | Save 5 × 5 Back Squat at 90 kg today. |
+| `prepare_workout_result` / `execute_workout_result` | Save today's whole leg session as one activity. |
 | `prepare_exercise_result_deletion` / `execute_exercise_result_deletion` | Delete that result. |
 
 Every write is a two-step flow: a read-only preview with a two-minute, single-use reference, then one confirmed request that is never retried automatically, followed by a fresh read to confirm the outcome. Details are in [tools](docs/tools.md).

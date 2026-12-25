@@ -66,7 +66,7 @@ async function query(client: Client, args: Record<string, unknown> = {}) {
 test('discovers the only gym through MCP, preserves its name, and reuses the session', async () => {
   const client = await connect();
   const tools = await client.listTools();
-  expect(tools.tools.map((tool) => tool.name)).toEqual(['get_account_context', 'get_class_sessions', 'get_class_participants', 'prepare_booking_creation', 'execute_booking_creation', 'prepare_planned_bookings', 'prepare_booking_cancellation', 'execute_booking_cancellation', 'execute_late_booking_cancellation', 'get_upcoming_bookings', 'get_booking_history', 'get_published_workouts', 'get_published_workouts_range', 'prepare_exercise_result', 'execute_exercise_result', 'prepare_exercise_result_deletion', 'execute_exercise_result_deletion', 'get_exercise_1rm', 'find_exercise_1rm', 'get_exercise_rm_progression', 'get_personal_activity']);
+  expect(tools.tools.map((tool) => tool.name)).toEqual(['get_account_context', 'get_class_sessions', 'get_class_participants', 'prepare_booking_creation', 'execute_booking_creation', 'prepare_planned_bookings', 'prepare_booking_cancellation', 'execute_booking_cancellation', 'execute_late_booking_cancellation', 'get_upcoming_bookings', 'get_booking_history', 'get_published_workouts', 'get_published_workouts_range', 'prepare_exercise_result', 'execute_exercise_result', 'prepare_workout_result', 'execute_workout_result', 'prepare_exercise_result_deletion', 'execute_exercise_result_deletion', 'get_exercise_1rm', 'find_exercise_1rm', 'get_exercise_rm_progression', 'get_personal_activity']);
   const result = await query(client);
   expect(result.isError).not.toBe(true);
   expect(result.structuredContent).toMatchObject({

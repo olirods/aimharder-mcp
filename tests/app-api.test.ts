@@ -122,7 +122,7 @@ test('previews an exercise result without writing, then saves it once after conf
     http.post(`${app}/activity`, () => HttpResponse.text(Buffer.from(JSON.stringify({ errors: [], errorWODsID: [], errorWODsType: [], errorEjerID: [], id: '555' })).toString('base64'))),
     http.get(`${app}/activity/workout`, ({ request }) => {
       expect(new URL(request.url).searchParams.get('SEID')).toBe('555');
-      return HttpResponse.json({ userId: 42, recordDate: spanish(today) });
+      return HttpResponse.json({ userId: 42, recordDate: spanish(today), ejerRate: [{ ejerId: 18, valor1: ['6', '6', '6', '6', '6'], valor2: '62.5' }] });
     }),
   );
   const client = await connect();
@@ -141,7 +141,7 @@ test('previews an exercise result without writing, then saves it once after conf
   const [post] = appCalls('activity');
   const form = post!.body!;
   expect(form.get('selectedDate')).toBe(today.replaceAll('-', ''));
-  expect(form.get('boxLocation')).toBe('200');
+  expect(form.get('boxLocation')).toBe('0');
   expect(JSON.parse(String(form.get('ejerRate')))).toEqual([expect.objectContaining({ ejerId: 18, ejerName: 'Bench Press', formaReg: 4, valor1: ['6', '6', '6', '6', '6'], valor2: '62.5', tipoud: 0 })]);
   expect(JSON.parse(String(form.get('TIPOWODs')))).toEqual([expect.objectContaining({ type: 6, sstipo: 1, deleted: false })]);
   expect(form.get('token')).toBe(issuedToken);
@@ -185,6 +185,48 @@ test('rejects future dates and invalid loads before any request', async () => {
   expect(appCalls('activity')).toHaveLength(0);
 });
 
+describe('saving a whole workout', () => {
+  const args = { date: today, exercises: [
+    { exerciseId: 18, sets: [{ reps: 6, loadKg: 50 }, { reps: 6, loadKg: 55 }] },
+    { exerciseId: 18, sets: [{ reps: 8, loadKg: 40 }, { reps: 8, loadKg: 40 }] },
+  ] };
+  const rows = [{ ejerId: 18, valor1: ['6'], valor2: '50' }, { ejerId: 18, valor1: ['6'], valor2: '55' }, { ejerId: 18, valor1: ['8', '8'], valor2: '40' }];
+  async function save(stored: object, extra: object = {}) {
+    upstream.use(
+      http.post(`${app}/activity`, () => HttpResponse.text(JSON.stringify({ errors: [], id: '556' }))),
+      http.get(`${app}/activity/workout`, () => HttpResponse.json({ userId: 42, recordDate: spanish(today), ...stored })),
+    );
+    const client = await connect();
+    const preview = await client.callTool({ name: 'prepare_workout_result', arguments: { ...args, ...extra } });
+    expect(preview.isError).not.toBe(true);
+    expect(appCalls('activity')).toHaveLength(0);
+    const reference = (preview.structuredContent as { actionReference: string }).actionReference;
+    return { preview, result: await client.callTool({ name: 'execute_workout_result', arguments: { actionReference: reference, confirmed: true } }) };
+  }
+
+  test('sends one activity with a row per load, linked to no gym by default', async () => {
+    const { preview, result } = await save({ ejerRate: rows });
+    expect(preview.structuredContent).toMatchObject({ status: 'ready', linkedToGym: false });
+    expect(result.structuredContent).toMatchObject({ status: 'confirmed', activityId: 556 });
+    expect(appCalls('activity')).toHaveLength(1);
+    const form = appCalls('activity')[0]!.body!;
+    expect(form.get('boxLocation')).toBe('0');
+    expect(JSON.parse(String(form.get('ejerRate')))).toEqual(rows.map(row => expect.objectContaining(row)));
+    expect(JSON.parse(String(form.get('TIPOWODs')))).toHaveLength(1);
+  });
+
+  test('links to the gym only when asked', async () => {
+    await save({ ejerRate: rows }, { linkToGym: true });
+    expect(appCalls('activity')[0]!.body!.get('boxLocation')).toBe('200');
+  });
+
+  test('is uncertain when the saved activity lacks a set', async () => {
+    const { result } = await save({ ejerRate: rows.slice(1) });
+    expect(result.structuredContent).toMatchObject({ status: 'uncertain', activityId: 556 });
+    expect(appCalls('activity')).toHaveLength(1);
+  });
+});
+
 describe('deleting an own activity', () => {
   let calendarIds: number[] = [];
   const detail = (id: number) => ({ userId: 42, boxId: 200, recordDate: spanish(today), publishDate: null,
@@ -214,6 +256,12 @@ describe('deleting an own activity', () => {
     const result = await client.callTool({ name: 'execute_exercise_result_deletion', arguments: { actionReference: reference, confirmed: true } });
     expect(result.structuredContent).toMatchObject({ status: 'confirmed', preview: { activityId: 555 } });
     expect(deletions()).toHaveLength(1);
+  });
+
+  test('can delete an activity that names no gym', async () => {
+    upstream.use(http.get('https://aimharder.es/api/activity/workout', () => HttpResponse.json({ ...detail(555), boxId: undefined })));
+    const preview = await (await connect()).callTool({ name: 'prepare_exercise_result_deletion', arguments: { date: today, activityId: 555 } });
+    expect(preview.structuredContent).toMatchObject({ status: 'ready', activityId: 555 });
   });
 
   test('returns stale without sending when the activity is already gone, and missing for unknown IDs', async () => {

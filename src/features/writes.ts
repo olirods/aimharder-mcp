@@ -22,7 +22,7 @@ export interface Prepared<P> {
 export type Sent = { failed: false; response: unknown } | { failed: true };
 
 /** The kinds of write; a reference executes only the kind that issued it. */
-export type WriteKind = 'booking-creation' | 'cancellation' | 'late-cancellation' | 'result-saving' | 'result-deletion';
+export type WriteKind = 'booking-creation' | 'cancellation' | 'late-cancellation' | 'result-saving' | 'workout-saving' | 'result-deletion';
 
 export interface Reference { actionReference: string; expiresAt: string }
 
