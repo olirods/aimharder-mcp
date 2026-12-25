@@ -34,7 +34,7 @@ Base: `https://aimharder.com/aplic/apiExternal`. The server identifies as the iO
 | Workout or activity detail | `GET activity/workout?SEID=` |
 | Exercise record | `GET exercise/<exerciseId>/<userId>/<token>` |
 | Exercise search | `GET workoutAndEjers?search=&showWODs=0&byLetter=&filterType=0` (at most 20 results) |
-| Save a strength result | `POST activity` (multipart): `selectedDate`, `boxLocation`, `tiempoRegistro=0`, `ejerRate` (JSON: `ejerId`, `ejerName`, `formaReg: 4`, `valor1` reps per set, `valor2` load, `tipoud: 0` kg), `TIPOWODs` (JSON: one block `type: 6, sstipo: 1`), `notasWOD`, `wodSchedule=0`, app identity. The response is base64 JSON with `errors[]` and the new `id`. |
+| Save a strength result | `POST activity` (multipart): `selectedDate`, `boxLocation`, `tiempoRegistro=0`, `ejerRate` (JSON: `ejerId`, `ejerName`, `formaReg: 4`, `valor1` reps per set, `valor2` load, `tipoud: 0` kg), `TIPOWODs` (JSON: one block `type: 6, sstipo: 1`), `notasWOD`, `wodSchedule=0`, app identity. The response is base64 JSON with `errors[]` and the new `id`. A workout is the same request with several `ejerRate` rows in the one block; app-made activities repeat an exercise in a new row when its load changes. For an activity with no gym the server sends `boxLocation=0`; this is assumed, not observed from the app. |
 | Delete own activity | `POST activity/<activityId>/<token>`, empty body |
 
 ## Observed quirks

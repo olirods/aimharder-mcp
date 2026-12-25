@@ -11,8 +11,19 @@ export const exerciseResultQuerySchema = z.object({
   sets: z.number().int().min(1).max(20),
   reps: z.number().int().min(1).max(100).describe('Repetitions per set.'),
   loadKg: loadSchema.describe('Load actually lifted, in kilograms.'),
+  linkToGym: z.boolean().optional().describe('Record it under the account gym. Default false: no gym, as for training done on your own.'),
 }).strict();
 export type ExerciseResultQuery = z.infer<typeof exerciseResultQuerySchema>;
+export const workoutResultQuerySchema = z.object({
+  date: dateSchema.describe('Gym-local date of the workout, today or earlier.'),
+  exercises: z.array(z.object({
+    exerciseId: exerciseIdSchema.describe('Source exercise ID, for example from find_exercise_1rm.'),
+    sets: z.array(z.object({ reps: z.number().int().min(1).max(100), loadKg: loadSchema }).strict()).min(1).max(20)
+      .describe('The sets in the order done, each with its repetitions and load in kilograms.'),
+  }).strict()).min(1).max(20),
+  linkToGym: exerciseResultQuerySchema.shape.linkToGym,
+}).strict();
+export type WorkoutResultQuery = z.infer<typeof workoutResultQuerySchema>;
 export const exerciseResultExecutionSchema = z.object({
   actionReference: z.string().regex(/^[0-9a-f]{64}$/),
   confirmed: z.literal(true).optional().describe('Set only after the account holder confirmed this exact preview.'),
@@ -24,20 +35,51 @@ export type ExerciseResultPreview = {
   date: string;
   exercise: { sourceExerciseId: number; name: string };
   sets: number; reps: number; loadKg: number;
-  latest1RM: { value: string; unit: 'kg' | 'lbs' | null; sourceDate: string } | null;
+  linkedToGym: boolean;
+  latest1RM: LatestRM;
+};
+type LatestRM = { value: string; unit: 'kg' | 'lbs' | null; sourceDate: string } | null;
+
+export type WorkoutResultPreview = {
+  gym: { id: string; name: string; timeZone: string };
+  date: string; linkedToGym: boolean;
+  exercises: { exercise: { sourceExerciseId: number; name: string }; sets: { reps: number; loadKg: number }[]; latest1RM: LatestRM }[];
 };
 
-/** Multipart fields sent by the app for one strength block with one exercise (formaReg 4, kilograms). */
-export function exerciseResultForm(preview: ExerciseResultPreview, boxId: number, identity: { platform: string; version: string; versionApp: string }) {
-  const exercise = {
-    ejerId: preview.exercise.sourceExerciseId, ejerName: preview.exercise.name, ejerPic: null, formaReg: 4,
-    valor1: Array.from({ length: preview.sets }, () => String(preview.reps)), valor2: String(preview.loadKg),
-    tipoud: 0, tipoud2: null, wodId: null, tipoWOD: 0, round: null,
-  };
+type Identity = { platform: string; version: string; versionApp: string };
+export type ResultRow = { ejerId: number; ejerName: string; valor1: string[]; valor2: string };
+
+/** Box sent for an activity recorded under no gym. Assumed: the request the app sends for this has not been observed. */
+const noBox = 0;
+
+/** One row per run of consecutive sets at the same load, as app activities list an exercise again when the load changes. */
+export function resultRows(exercises: WorkoutResultPreview['exercises']): ResultRow[] {
+  const rows: ResultRow[] = [];
+  for (const { exercise, sets } of exercises) {
+    let row: ResultRow | undefined;
+    for (const { reps, loadKg } of sets) {
+      if (row?.valor2 !== String(loadKg)) rows.push(row = { ejerId: exercise.sourceExerciseId, ejerName: exercise.name, valor1: [], valor2: String(loadKg) });
+      row.valor1.push(String(reps));
+    }
+  }
+  return rows;
+}
+
+export const singleExercise = (preview: ExerciseResultPreview): WorkoutResultPreview['exercises'] => [{
+  exercise: preview.exercise, latest1RM: preview.latest1RM,
+  sets: Array.from({ length: preview.sets }, () => ({ reps: preview.reps, loadKg: preview.loadKg })),
+}];
+
+/** Multipart fields sent by the app for one strength block (formaReg 4, kilograms). */
+export function resultForm(date: string, rows: ResultRow[], boxId: number | null, identity: Identity) {
+  const exercises = rows.map(row => ({
+    ejerId: row.ejerId, ejerName: row.ejerName, ejerPic: null, formaReg: 4,
+    valor1: row.valor1, valor2: row.valor2, tipoud: 0, tipoud2: null, wodId: null, tipoWOD: 0, round: null,
+  }));
   const block = { type: 6, reps: null, timecap: null, time: null, rondas: null, deleted: false, rx: false, rsel: 0, repsft: 0, sstipo: 1 };
   return {
-    selectedDate: preview.date.replaceAll('-', ''), boxLocation: String(boxId), tiempoRegistro: '0',
-    ejerRate: JSON.stringify([exercise]), TIPOWODs: JSON.stringify([block]), notasWOD: '',
+    selectedDate: date.replaceAll('-', ''), boxLocation: String(boxId ?? noBox), tiempoRegistro: '0',
+    ejerRate: JSON.stringify(exercises), TIPOWODs: JSON.stringify([block]), notasWOD: '',
     valueWithMentions: 'null', mentionsCollection: 'null',
     platform: identity.platform, version: identity.version, appVer: identity.versionApp, wodSchedule: '0',
   };
@@ -77,6 +119,6 @@ export const exerciseResultDeletionExecutionSchema = exerciseResultExecutionSche
 
 export type ExerciseResultDeletionPreview = {
   gym: { id: string; name: string; timeZone: string };
-  date: string; activityId: number;
+  date: string; activityId: number; gymLinked: boolean;
   exercises: { name: string; sourceExerciseId: number | null; sets: string[]; load: string | null }[];
 };

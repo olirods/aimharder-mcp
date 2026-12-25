@@ -9,6 +9,7 @@ const messages = {
   INVALID_BOOKING_PREPARATION_QUERY: 'Supply one exact class name, gym-local date, start and end time. Source, account, and family IDs are not accepted.',
   CONFIRMED_GYM_TIME_ZONE_REQUIRED: 'Writes require a user-confirmed IANA time zone for the account holder\'s gym. Save it on the settings page, or set AIMHARDER_TIME_ZONE and restart.',
   INVALID_EXERCISE_RESULT_QUERY: 'Supply a source exercise ID, a gym-local date today or earlier, 1–20 sets, 1–100 repetitions per set and a load in kilograms (steps of 0.25).',
+  INVALID_WORKOUT_RESULT_QUERY: 'Supply a gym-local date today or earlier and 1–20 exercises, each with 1–20 sets of 1–100 repetitions at a load in kilograms (steps of 0.25).',
   INVALID_EXERCISE_RESULT_EXECUTION_QUERY: 'Supply a fresh exercise-result reference and confirmed: true.',
   INVALID_EXERCISE_RESULT_DELETION_QUERY: 'Supply a gym-local date and an own activity ID.',
   EXERCISE_RESULT_REFERENCE_INVALID: 'The exercise-result reference is expired, already used, or does not match this account and gym. Prepare a new preview.',

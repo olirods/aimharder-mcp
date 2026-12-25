@@ -6,19 +6,31 @@ import { z } from 'zod';
 import { AimHarderError } from '../errors.js';
 import { appIdentity } from '../app-api.js';
 import { type BoxSession, type Gym, type GymSession } from '../upstream.js';
-import { exerciseResultExecutionSchema, exerciseResultForm, exerciseResultQuerySchema, parseSaveResponse, exerciseResultDeletionQuerySchema, exerciseResultDeletionExecutionSchema, type ExerciseResultDeletionPreview, type ExerciseResultDeletionQuery, type ExerciseResultPreview, type ExerciseResultQuery } from '../domain/exercise-results.js';
+import { exerciseResultExecutionSchema, resultForm, resultRows, singleExercise, workoutResultQuerySchema, type ResultRow, type WorkoutResultPreview, type WorkoutResultQuery, exerciseResultQuerySchema, parseSaveResponse, exerciseResultDeletionQuerySchema, exerciseResultDeletionExecutionSchema, type ExerciseResultDeletionPreview, type ExerciseResultDeletionQuery, type ExerciseResultPreview, type ExerciseResultQuery } from '../domain/exercise-results.js';
 import { calendarDates } from '../domain/classes.js';
 import { blockPrescriptionGuidance, complexPrescriptionGuidance, exerciseSequenceGuidance } from '../domain/workouts.js';
 import { parseExercise1RM } from '../domain/exercise-records.js';
 import { gymLocalToday } from '../domain/calculated-loads.js';
 import { type Context } from './context.js';
-import { type WriteAction } from './writes.js';
+import { type WriteAction, type Sent } from './writes.js';
 
 const spanishMonths = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'];
 
 /** Fresh read of a saved own activity: same account and the intended record date. */
+const savedSchema = z.object({ userId: z.number().int(), recordDate: z.string(), boxId: z.number().nullish(),
+  ejerRate: z.array(z.object({ ejerId: z.coerce.number(), valor1: z.array(z.coerce.number()), valor2: z.coerce.number() })).optional() });
+
+/** Whether the saved activity lists exactly the sent rows, in order. */
+function savedRowsMatch(body: unknown, rows: ResultRow[]) {
+  const saved = savedSchema.safeParse(body);
+  return saved.success && saved.data.ejerRate?.length === rows.length && saved.data.ejerRate.every((found, index) => {
+    const sent = rows[index]!;
+    return found.ejerId === sent.ejerId && found.valor2 === Number(sent.valor2) && found.valor1.join() === sent.valor1.map(Number).join();
+  });
+}
+
 function savedActivityMatches(body: unknown, accountId: number, date: string) {
-  const parsed = z.object({ userId: z.number().int(), recordDate: z.string() }).safeParse(body);
+  const parsed = savedSchema.safeParse(body);
   if (!parsed.success || parsed.data.userId !== accountId) return false;
   const match = /^(\d{1,2}) de ([A-Za-z]+) de (\d{4})$/.exec(parsed.data.recordDate);
   const month = match ? spanishMonths.indexOf(match[2]!) : -1;
@@ -88,7 +100,7 @@ export function prepareExerciseResult(ctx: Context, input: ExerciseResultQuery) 
     const record = parseExercise1RM(body, query.exerciseId, session.accountId);
     const preview: ExerciseResultPreview = {
       gym: { id: gym.id, name: gym.name, timeZone: gym.timeZone }, date: query.date, exercise: record.exercise,
-      sets: query.sets, reps: query.reps, loadKg: query.loadKg, latest1RM: record.latest1RM,
+      sets: query.sets, reps: query.reps, loadKg: query.loadKg, linkedToGym: query.linkToGym === true, latest1RM: record.latest1RM,
     };
     return { status: 'ready' as const, ...preview, ...ctx.writes.issue(resultSaving, session, preview), writeConfirmationRequired: true as const,
       notices: [
@@ -107,21 +119,69 @@ const resultSaving: WriteAction<ExerciseResultPreview, SavingResult> = {
   confirmation: { marker: 'confirmed', required: () => true },
   stale: (session, { plan }) => ({ gym: session.gym, preview: plan, status: 'stale', activityId: null,
     notices: ['Account, gym, or confirmed time zone changed. Nothing was saved.'] }),
-  recheck: async (_session, { plan, boxId }) => ({ send: { kind: 'save-result', form: exerciseResultForm(plan, boxId, appIdentity) } }),
+  recheck: async (_session, { plan, boxId }) => ({ send: { kind: 'save-result',
+    form: resultForm(plan.date, resultRows(singleExercise(plan)), plan.linkedToGym ? boxId : null, appIdentity) } }),
   async reconcile(session, { plan: preview }, sent) {
-    const outcome = sent.failed ? { status: 'unknown' as const } : parseSaveResponse(sent.response);
-    const base = { gym: session.gym, preview };
-    if (outcome.status === 'rejected') return { ...base, status: 'rejected', activityId: null,
-      notices: ['AimHarder reported errors for this result. Nothing was retried.'] };
-    if (outcome.status === 'unknown') return { ...base, status: 'uncertain', activityId: null,
-      notices: ['The save response could not be read. Check the account activity before trying again; nothing was retried.'] };
-    let stored = false;
-    try { stored = savedActivityMatches(await session.read({ kind: 'saved-activity', id: outcome.activityId }), session.accountId, preview.date); }
-    catch { stored = false; }
-    return { ...base, status: stored ? 'confirmed' : 'uncertain', activityId: outcome.activityId,
-      notices: [stored ? 'A fresh read of the saved activity matched this account and date.' : 'AimHarder returned an activity ID, but a fresh read did not confirm it. Check the account activity; nothing was retried.'] };
+    return { gym: session.gym, preview, ...await savedOutcome(session, sent, preview.date, resultRows(singleExercise(preview)), preview.linkedToGym) };
   },
 };
+
+
+export function prepareWorkoutResult(ctx: Context, input: WorkoutResultQuery) {
+  const parsed = workoutResultQuerySchema.safeParse(input);
+  if (!parsed.success) return Promise.reject(new AimHarderError('INVALID_WORKOUT_RESULT_QUERY'));
+  const query = parsed.data;
+  return ctx.upstream.withGym('confirmed-zone', async (session) => {
+    const { gym } = session;
+    if (query.date > gymLocalToday(gym.timeZone)) throw new AimHarderError('INVALID_WORKOUT_RESULT_QUERY');
+    const records = new Map<number, ReturnType<typeof parseExercise1RM>>();
+    for (const { exerciseId } of query.exercises) {
+      if (!records.has(exerciseId)) records.set(exerciseId, parseExercise1RM(await session.read({ kind: 'exercise', exerciseId }), exerciseId, session.accountId));
+    }
+    const preview: WorkoutResultPreview = {
+      gym: { id: gym.id, name: gym.name, timeZone: gym.timeZone }, date: query.date, linkedToGym: query.linkToGym === true,
+      exercises: query.exercises.map(({ exerciseId, sets }) => ({ exercise: records.get(exerciseId)!.exercise, sets, latest1RM: records.get(exerciseId)!.latest1RM })),
+    };
+    return { status: 'ready' as const, ...preview, ...ctx.writes.issue(workoutSaving, session, preview), writeConfirmationRequired: true as const,
+      notices: [
+        'Preview only: nothing was saved. Show every exercise and set, the date and whether it is linked to the gym, and save only after explicit confirmation.',
+        'All exercises are saved together as one strength activity; an exercise appears once per load. AimHarder then derives any new RM. The reference expires after two minutes and can be used once.',
+      ] };
+  });
+}
+
+
+type WorkoutSavingResult = { gym: Gym; preview: WorkoutResultPreview; status: 'confirmed' | 'rejected' | 'uncertain' | 'stale'; activityId: number | null; notices: string[] };
+
+/** Saving a whole strength workout as one activity, always after explicit confirmation. */
+const workoutSaving: WriteAction<WorkoutResultPreview, WorkoutSavingResult> = {
+  kind: 'workout-saving', input: exerciseResultExecutionSchema, invalidInput: 'INVALID_EXERCISE_RESULT_EXECUTION_QUERY', invalidReference: 'EXERCISE_RESULT_REFERENCE_INVALID',
+  confirmation: { marker: 'confirmed', required: () => true },
+  stale: (session, { plan }) => ({ gym: session.gym, preview: plan, status: 'stale', activityId: null,
+    notices: ['Account, gym, or confirmed time zone changed. Nothing was saved.'] }),
+  recheck: async (_session, { plan, boxId }) => ({ send: { kind: 'save-result',
+    form: resultForm(plan.date, resultRows(plan.exercises), plan.linkedToGym ? boxId : null, appIdentity) } }),
+  async reconcile(session, { plan: preview }, sent) {
+    return { gym: session.gym, preview, ...await savedOutcome(session, sent, preview.date, resultRows(preview.exercises), preview.linkedToGym) };
+  },
+};
+
+/** The outcome of one save: the response names the new activity, and only a fresh read of it confirms what was stored. */
+async function savedOutcome(session: BoxSession, sent: Sent, date: string, rows: ResultRow[], linkedToGym: boolean) {
+  const outcome = sent.failed ? { status: 'unknown' as const } : parseSaveResponse(sent.response);
+  if (outcome.status === 'rejected') return { status: 'rejected' as const, activityId: null,
+    notices: ['AimHarder reported errors for this result. Nothing was retried.'] };
+  if (outcome.status === 'unknown') return { status: 'uncertain' as const, activityId: null,
+    notices: ['The save response could not be read. Check the account activity before trying again; nothing was retried.'] };
+  let body: unknown;
+  try { body = await session.read({ kind: 'saved-activity', id: outcome.activityId }); }
+  catch { body = undefined; }
+  const stored = savedActivityMatches(body, session.accountId, date) && savedRowsMatch(body, rows);
+  const notices = [stored ? 'A fresh read of the saved activity matched this account, date and every set.'
+    : 'AimHarder returned an activity ID, but a fresh read did not confirm it. Check the account activity; nothing was retried.'];
+  if (stored && !linkedToGym && savedSchema.parse(body).boxId) notices.push('AimHarder linked the activity to a gym although none was sent.');
+  return { status: stored ? 'confirmed' as const : 'uncertain' as const, activityId: outcome.activityId, notices };
+}
 
 
 export function prepareExerciseResultDeletion(ctx: Context, input: ExerciseResultDeletionQuery) {
@@ -133,9 +193,9 @@ export function prepareExerciseResultDeletion(ctx: Context, input: ExerciseResul
     const base = { gym, date: query.date, activityId: query.activityId };
     if (!(await ownActivityIds(session, query.date)).includes(query.activityId)) return { ...base, status: 'missing' as const,
       notices: ['This activity ID is not in the account activity calendar for that date. Nothing can be deleted.'] };
-    const entry = parseActivityDetail(await session.read({ kind: 'activity-detail', id: query.activityId }), query.activityId, query.date, session.accountId, boxId, gym.id, gym.timeZone);
+    const entry = parseActivityDetail(await session.read({ kind: 'activity-detail', id: query.activityId }), query.activityId, query.date, session.accountId, boxId, gym.id, gym.timeZone, { allowNoGym: true });
     if (!entry) return { ...base, status: 'missing' as const, notices: ['The activity belongs to another gym. Select that gym to delete it.'] };
-    const preview: ExerciseResultDeletionPreview = { gym: { id: gym.id, name: gym.name, timeZone: gym.timeZone }, date: query.date, activityId: query.activityId,
+    const preview: ExerciseResultDeletionPreview = { gym: { id: gym.id, name: gym.name, timeZone: gym.timeZone }, date: query.date, activityId: query.activityId, gymLinked: entry.gymLinked,
       exercises: entry.exercises.map(exercise => ({ name: exercise.name, sourceExerciseId: exercise.sourceExerciseId,
         sets: Array.isArray(exercise.prescription.valor1) ? exercise.prescription.valor1.map(String) : [],
         load: exercise.prescription.valor2 === undefined || exercise.prescription.valor2 === null || exercise.prescription.valor2 === '' ? null : String(exercise.prescription.valor2) })) };
@@ -179,11 +239,11 @@ async function ownActivityIds(session: GymSession | BoxSession, date: string) {
 
 // Tools
 
-const previewSchema = z.object({ date: dateSchema, exercise: z.object({ sourceExerciseId: z.number(), name: z.string() }), sets: z.number(), reps: z.number(), loadKg: z.number(),
+const previewSchema = z.object({ date: dateSchema, exercise: z.object({ sourceExerciseId: z.number(), name: z.string() }), sets: z.number(), reps: z.number(), loadKg: z.number(), linkedToGym: z.boolean(),
   latest1RM: z.object({ value: z.string(), unit: z.enum(['kg', 'lbs']).nullable(), sourceDate: z.string() }).nullable() });
 export const prepareExerciseResultTool = defineTool({
   name: 'prepare_exercise_result',
-  description: 'Preview recording a strength result for one exercise: date (today or earlier), sets, repetitions per set and load in kilograms, as the AimHarder app saves a PR. Find the exercise ID with find_exercise_1rm. Requires a user-confirmed gym time zone. Sends no write. Show the exact preview, including the current latest 1RM, and obtain the account holder\'s explicit confirmation before execute_exercise_result.',
+  description: 'Preview recording a strength result for one exercise: date (today or earlier), sets, repetitions per set and load in kilograms, as the AimHarder app saves a PR. Not linked to a gym unless linkToGym is true. Find the exercise ID with find_exercise_1rm. Requires a user-confirmed gym time zone. Sends no write. Show the exact preview, including the current latest 1RM, and obtain the account holder\'s explicit confirmation before execute_exercise_result.',
   inputSchema: exerciseResultQuerySchema,
   outputSchema: previewSchema.extend({ status: z.literal('ready'), gym: z.object({ id: z.string(), name: z.string(), timeZone: z.string() }),
     actionReference: z.string(), expiresAt: z.string(), writeConfirmationRequired: z.literal(true), notices: z.array(z.string()) }),
@@ -203,6 +263,30 @@ export const executeExerciseResultTool = defineTool({
 
 const deletionPreviewSchema = z.object({ gym: z.object({ id: z.string(), name: z.string(), timeZone: z.string() }), date: dateSchema, activityId: z.number(),
   exercises: z.array(z.object({ name: z.string(), sourceExerciseId: z.number().nullable(), sets: z.array(z.string()), load: z.string().nullable() })) });
+const workoutPreviewSchema = z.object({ date: dateSchema, linkedToGym: z.boolean(),
+  exercises: z.array(z.object({ exercise: previewSchema.shape.exercise, sets: z.array(z.object({ reps: z.number(), loadKg: z.number() })), latest1RM: previewSchema.shape.latest1RM })) });
+const previewGymSchema = z.object({ id: z.string(), name: z.string(), timeZone: z.string() });
+
+export const prepareWorkoutResultTool = defineTool({
+  name: 'prepare_workout_result',
+  description: 'Preview recording a whole strength workout as ONE activity: a date (today or earlier) and, per exercise, its sets with repetitions and load in kilograms. Use it instead of prepare_exercise_result when there is more than one exercise or load. Not linked to a gym unless linkToGym is true. Sends no write. Show the exact preview and obtain the account holder\'s explicit confirmation before execute_workout_result.',
+  inputSchema: workoutResultQuerySchema,
+  outputSchema: workoutPreviewSchema.extend({ status: z.literal('ready'), gym: previewGymSchema,
+    actionReference: z.string(), expiresAt: z.string(), writeConfirmationRequired: z.literal(true), notices: z.array(z.string()) }),
+  annotations: preview,
+  run: (ctx, query) => prepareWorkoutResult(ctx, query),
+});
+
+export const executeWorkoutResultTool = defineTool({
+  name: 'execute_workout_result',
+  description: 'Save the exact workout previewed by prepare_workout_result, only after the account holder explicitly confirmed it. Sends at most one write, never retries, then rereads the saved activity. Status confirmed, rejected, uncertain, or stale; for uncertain, ask the account holder to check their activity instead of saving again.',
+  inputSchema: exerciseResultExecutionSchema,
+  outputSchema: z.object({ status: z.enum(['confirmed', 'rejected', 'uncertain', 'stale']), activityId: z.number().nullable(),
+    gym: gymSchema, preview: workoutPreviewSchema.extend({ gym: previewGymSchema }), notices: z.array(z.string()) }),
+  annotations: write,
+  run: (ctx, input) => ctx.writes.execute(workoutSaving, input),
+});
+
 export const prepareExerciseResultDeletionTool = defineTool({
   name: 'prepare_exercise_result_deletion',
   description: 'Preview deleting one own activity, such as a saved PR, by gym-local date and activity ID (from get_personal_activity or execute_exercise_result). Verifies it is in the account calendar for that date and gym and shows its exercises. Sends no write. Show the exact preview and obtain the account holder\'s explicit confirmation before execute_exercise_result_deletion.',

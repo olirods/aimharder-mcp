@@ -62,13 +62,13 @@ export function parseActivityCalendar(body: unknown, month: string) {
   }
   return entries;
 }
-const identitySchema = z.object({ userId: z.number().int().positive().safe(), boxId: z.number().int().positive().safe().nullish() });
+const identitySchema = z.object({ userId: z.number().int().positive().safe(), boxId: z.number().int().nonnegative().safe().nullish() });
 export function parseActivityDetail(body: unknown, sourceActivityId: number, date: string, accountId: number, boxId: number, gymId: string, timeZone: string, { allowNoGym = false } = {}): ActivityEntry | null {
   const identity = identitySchema.safeParse(body);
   if (!identity.success || identity.data.userId !== accountId) throw new AimHarderError('INVALID_ACTIVITY_RESPONSE');
   // The calendar is account-wide. Verify the detail's gym before projecting it.
   // Free training has no box. Listing keeps it, marked as such; other callers still require a gym.
-  const noGym = identity.data.boxId == null;
+  const noGym = !identity.data.boxId;
   if (noGym && !allowNoGym) throw new AimHarderError('INVALID_ACTIVITY_RESPONSE');
   if (!noGym && identity.data.boxId !== boxId) return null;
   const workout = parseWorkout(body, { id: sourceActivityId, wodClass: 'personal-activity' }, gymId, timeZone);

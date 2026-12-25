@@ -32,6 +32,8 @@ const tools = [
   workouts.getPublishedWorkoutsRangeTool,
   activity.prepareExerciseResultTool,
   activity.executeExerciseResultTool,
+  activity.prepareWorkoutResultTool,
+  activity.executeWorkoutResultTool,
   activity.prepareExerciseResultDeletionTool,
   activity.executeExerciseResultDeletionTool,
   records.getExercise1rmTool,
