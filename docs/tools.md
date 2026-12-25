@@ -76,7 +76,7 @@ Input: `from`, `to` (inclusive, at most 14 days) and an optional `className`, de
 
 ### `get_personal_activity`
 
-Input: up to 31 consecutive dates. Returns your recorded activity entries with their blocks, exercises and results, plus `completedDates`. Partial coverage is reported explicitly.
+Input: up to 31 consecutive dates. Returns your recorded activity entries with their blocks, exercises and results, plus `completedDates`. Activities of other gyms are left out; an activity that names no gym is listed with `gymLinked: false`. Partial coverage is reported explicitly.
 
 ### `get_exercise_1rm` / `find_exercise_1rm` / `get_exercise_rm_progression`
 

@@ -39,6 +39,7 @@ Base: `https://aimharder.com/aplic/apiExternal`. The server identifies as the iO
 
 ## Observed quirks
 
+- **Activity without a gym:** an own activity detail can omit `boxId` and `boxName`. It is listed as not linked to a gym.
 - **Capacity labels:** `limit` can be a label such as `"16 (6)"` when the official view shows `12/16 (6)`. The leading number is the capacity; the bracketed count (probably a waiting list) is not interpreted.
 - **Booking window:** AimHarder rejects a booking before its window opens even though the schedule offers the booking button. Configure `AIMHARDER_BOOKING_WINDOW_DAYS` to avoid premature attempts.
 - **Upcoming booking IDs:** each `nextClasses[]` row `id` identifies one reservation, not a class session: it stays the same on every read and when the booking moves from `nextClasses` to `history`, and every new booking gets a new one. It has not been compared with the `idres` that cancellation uses. `bookState` is `1` for a booking and `0` for the waitlist; other values are kept as unknown.
