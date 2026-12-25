@@ -88,7 +88,7 @@ Saves a strength result the way the mobile app records a PR. Input for the previ
 
 ### `prepare_workout_result` / `execute_workout_result`
 
-Saves a whole strength workout as one activity. Input for the preview: `date` (today or earlier), `exercises` (1–20), each with `exerciseId` and `sets` (1–20 of `reps` and `loadKg`), and optionally `linkToGym` (default `false`: no gym). Consecutive sets at the same load share a row; an exercise is listed again when the load changes. Sets without a load are not supported. Execution follows the same rules as a single result, and `confirmed` also requires the saved activity to list every row as sent.
+Saves a whole strength workout as one activity. Input for the preview: `date` (today or earlier), `exercises` (1–20), each with `exerciseId` and `sets` (1–20), and optionally `linkToGym` (default `false`: no gym). A set is either `reps` and `loadKg`, or `seconds` (1–3600) with no load, for planks and other holds; a hold done on each side is one set per side if both should show. Consecutive sets of the same kind and load share a row; an exercise is listed again when either changes. Repetitions without a load and weighted timed sets are not supported. Execution follows the same rules as a single result, and `confirmed` also requires the saved activity to list every row as sent.
 
 ### `prepare_exercise_result_deletion` / `execute_exercise_result_deletion`
 

@@ -6,7 +6,7 @@ import { z } from 'zod';
 import { AimHarderError } from '../errors.js';
 import { appIdentity } from '../app-api.js';
 import { type BoxSession, type Gym, type GymSession } from '../upstream.js';
-import { exerciseResultExecutionSchema, resultForm, resultRows, singleExercise, workoutResultQuerySchema, type ResultRow, type WorkoutResultPreview, type WorkoutResultQuery, exerciseResultQuerySchema, parseSaveResponse, exerciseResultDeletionQuerySchema, exerciseResultDeletionExecutionSchema, type ExerciseResultDeletionPreview, type ExerciseResultDeletionQuery, type ExerciseResultPreview, type ExerciseResultQuery } from '../domain/exercise-results.js';
+import { exerciseResultExecutionSchema, resultForm, resultRows, singleExercise, workoutResultQuerySchema, workoutSetSchema, type ResultRow, type WorkoutResultPreview, type WorkoutResultQuery, exerciseResultQuerySchema, parseSaveResponse, exerciseResultDeletionQuerySchema, exerciseResultDeletionExecutionSchema, type ExerciseResultDeletionPreview, type ExerciseResultDeletionQuery, type ExerciseResultPreview, type ExerciseResultQuery } from '../domain/exercise-results.js';
 import { calendarDates } from '../domain/classes.js';
 import { blockPrescriptionGuidance, complexPrescriptionGuidance, exerciseSequenceGuidance } from '../domain/workouts.js';
 import { parseExercise1RM } from '../domain/exercise-records.js';
@@ -18,14 +18,15 @@ const spanishMonths = ['Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 'J
 
 /** Fresh read of a saved own activity: same account and the intended record date. */
 const savedSchema = z.object({ userId: z.number().int(), recordDate: z.string(), boxId: z.number().nullish(),
-  ejerRate: z.array(z.object({ ejerId: z.coerce.number(), valor1: z.array(z.coerce.number()), valor2: z.coerce.number() })).optional() });
+  ejerRate: z.array(z.object({ ejerId: z.coerce.number(), formaReg: z.coerce.number().optional(), valor1: z.array(z.coerce.number()), valor2: z.coerce.number() })).optional() });
 
 /** Whether the saved activity lists exactly the sent rows, in order. */
 function savedRowsMatch(body: unknown, rows: ResultRow[]) {
   const saved = savedSchema.safeParse(body);
   return saved.success && saved.data.ejerRate?.length === rows.length && saved.data.ejerRate.every((found, index) => {
     const sent = rows[index]!;
-    return found.ejerId === sent.ejerId && found.valor2 === Number(sent.valor2) && found.valor1.join() === sent.valor1.map(Number).join();
+    // A missing formaReg is read as repetitions, so it never confirms a timed row. Number(null) is 0, as for an empty load.
+    return found.ejerId === sent.ejerId && (found.formaReg ?? 4) === sent.formaReg && found.valor2 === Number(sent.valor2) && found.valor1.join() === sent.valor1.map(Number).join();
   });
 }
 
@@ -145,7 +146,7 @@ export function prepareWorkoutResult(ctx: Context, input: WorkoutResultQuery) {
     return { status: 'ready' as const, ...preview, ...ctx.writes.issue(workoutSaving, session, preview), writeConfirmationRequired: true as const,
       notices: [
         'Preview only: nothing was saved. Show every exercise and set, the date and whether it is linked to the gym, and save only after explicit confirmation.',
-        'All exercises are saved together as one strength activity; an exercise appears once per load. AimHarder then derives any new RM. The reference expires after two minutes and can be used once.',
+        'All exercises are saved together as one strength activity; an exercise appears once per load. Timed sets carry no load. AimHarder then derives any new RM. The reference expires after two minutes and can be used once.',
       ] };
   });
 }
@@ -264,12 +265,12 @@ export const executeExerciseResultTool = defineTool({
 const deletionPreviewSchema = z.object({ gym: z.object({ id: z.string(), name: z.string(), timeZone: z.string() }), date: dateSchema, activityId: z.number(),
   exercises: z.array(z.object({ name: z.string(), sourceExerciseId: z.number().nullable(), sets: z.array(z.string()), load: z.string().nullable() })) });
 const workoutPreviewSchema = z.object({ date: dateSchema, linkedToGym: z.boolean(),
-  exercises: z.array(z.object({ exercise: previewSchema.shape.exercise, sets: z.array(z.object({ reps: z.number(), loadKg: z.number() })), latest1RM: previewSchema.shape.latest1RM })) });
+  exercises: z.array(z.object({ exercise: previewSchema.shape.exercise, sets: z.array(workoutSetSchema), latest1RM: previewSchema.shape.latest1RM })) });
 const previewGymSchema = z.object({ id: z.string(), name: z.string(), timeZone: z.string() });
 
 export const prepareWorkoutResultTool = defineTool({
   name: 'prepare_workout_result',
-  description: 'Preview recording a whole strength workout as ONE activity: a date (today or earlier) and, per exercise, its sets with repetitions and load in kilograms. Use it instead of prepare_exercise_result when there is more than one exercise or load. Not linked to a gym unless linkToGym is true. Sends no write. Show the exact preview and obtain the account holder\'s explicit confirmation before execute_workout_result.',
+  description: 'Preview recording a whole strength workout as ONE activity: a date (today or earlier) and, per exercise, its sets, each with repetitions and load in kilograms or with a duration in seconds and no load (planks and other holds). Use it instead of prepare_exercise_result for timed sets or when there is more than one exercise or load. Not linked to a gym unless linkToGym is true. Sends no write. Show the exact preview and obtain the account holder\'s explicit confirmation before execute_workout_result.',
   inputSchema: workoutResultQuerySchema,
   outputSchema: workoutPreviewSchema.extend({ status: z.literal('ready'), gym: previewGymSchema,
     actionReference: z.string(), expiresAt: z.string(), writeConfirmationRequired: z.literal(true), notices: z.array(z.string()) }),
