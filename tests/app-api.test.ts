@@ -141,7 +141,7 @@ test('previews an exercise result without writing, then saves it once after conf
   const [post] = appCalls('activity');
   const form = post!.body!;
   expect(form.get('selectedDate')).toBe(today.replaceAll('-', ''));
-  expect(form.get('boxLocation')).toBe('0');
+  expect(form.get('boxLocation')).toBe('');
   expect(JSON.parse(String(form.get('ejerRate')))).toEqual([expect.objectContaining({ ejerId: 18, ejerName: 'Bench Press', formaReg: 4, valor1: ['6', '6', '6', '6', '6'], valor2: '62.5', tipoud: 0 })]);
   expect(JSON.parse(String(form.get('TIPOWODs')))).toEqual([expect.objectContaining({ type: 6, sstipo: 1, deleted: false })]);
   expect(form.get('token')).toBe(issuedToken);
@@ -210,7 +210,7 @@ describe('saving a whole workout', () => {
     expect(result.structuredContent).toMatchObject({ status: 'confirmed', activityId: 556 });
     expect(appCalls('activity')).toHaveLength(1);
     const form = appCalls('activity')[0]!.body!;
-    expect(form.get('boxLocation')).toBe('0');
+    expect(form.get('boxLocation')).toBe('');
     expect(JSON.parse(String(form.get('ejerRate')))).toEqual(rows.map(row => expect.objectContaining(row)));
     expect(JSON.parse(String(form.get('TIPOWODs')))).toHaveLength(1);
   });
