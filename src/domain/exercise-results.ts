@@ -49,8 +49,8 @@ export type WorkoutResultPreview = {
 type Identity = { platform: string; version: string; versionApp: string };
 export type ResultRow = { ejerId: number; ejerName: string; valor1: string[]; valor2: string };
 
-/** Box sent for an activity recorded under no gym. Assumed: the request the app sends for this has not been observed. */
-const noBox = 0;
+/** Box sent for an activity recorded under no gym: empty. Not observed from the app; 0 gave a response that could not be read. */
+const noBox = '';
 
 /** One row per run of consecutive sets at the same load, as app activities list an exercise again when the load changes. */
 export function resultRows(exercises: WorkoutResultPreview['exercises']): ResultRow[] {
