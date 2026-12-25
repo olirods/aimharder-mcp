@@ -292,3 +292,9 @@ test.each([{ rows: [{ idAction: 1, desc: 7 }] }, { rows: [{ idAction: 1, desc: '
  }))));
  expect((await query(await connect())).structuredContent).toMatchObject({ entries: [], coverage: { status: 'incomplete' } });
 });
+test('keeps own activity that names no gym and marks it as not linked', async () => {
+ respond({ '2026-03-29': [1] });
+ upstream.use(http.get('https://aimharder.es/api/activity/workout', () => HttpResponse.json(detail(1, { boxId: undefined }))));
+ const result = await query(await connect());
+ expect(result.structuredContent).toMatchObject({ entries: [{ sourceActivityId: 1, gymLinked: false }], coverage: { status: 'complete' } });
+});

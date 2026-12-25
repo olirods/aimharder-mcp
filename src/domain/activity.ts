@@ -38,6 +38,7 @@ function resultDescription(chartData: unknown, source: unknown, activityId: numb
 export const activityEntrySchema = workoutSchema.pick({ titles: true, blocks: true, exercises: true }).extend({
   blocks: z.array(workoutSchema.shape.blocks.element.extend({ result: activityResultSchema.optional() })),
   sourceActivityId: z.number().int().positive().safe(), date: dateSchema, timeZone: z.string(), startTime: z.null(), trainingSessionId: z.null(),
+  gymLinked: z.boolean().describe('False when the source activity names no gym, such as free training.'),
 });
 export type ActivityEntry = z.infer<typeof activityEntrySchema>;
 export const activityCoverageSchema = z.object({ status: z.enum(['complete', 'incomplete']), scope: z.literal('account-activity-calendar'), completedDates: z.array(dateSchema), reason: z.string().nullable() });
@@ -61,12 +62,15 @@ export function parseActivityCalendar(body: unknown, month: string) {
   }
   return entries;
 }
-const identitySchema = z.object({ userId: z.number().int().positive().safe(), boxId: z.number().int().positive().safe() });
-export function parseActivityDetail(body: unknown, sourceActivityId: number, date: string, accountId: number, boxId: number, gymId: string, timeZone: string): ActivityEntry | null {
+const identitySchema = z.object({ userId: z.number().int().positive().safe(), boxId: z.number().int().positive().safe().nullish() });
+export function parseActivityDetail(body: unknown, sourceActivityId: number, date: string, accountId: number, boxId: number, gymId: string, timeZone: string, { allowNoGym = false } = {}): ActivityEntry | null {
   const identity = identitySchema.safeParse(body);
   if (!identity.success || identity.data.userId !== accountId) throw new AimHarderError('INVALID_ACTIVITY_RESPONSE');
   // The calendar is account-wide. Verify the detail's gym before projecting it.
-  if (identity.data.boxId !== boxId) return null;
+  // Free training has no box. Listing keeps it, marked as such; other callers still require a gym.
+  const noGym = identity.data.boxId == null;
+  if (noGym && !allowNoGym) throw new AimHarderError('INVALID_ACTIVITY_RESPONSE');
+  if (!noGym && identity.data.boxId !== boxId) return null;
   const workout = parseWorkout(body, { id: sourceActivityId, wodClass: 'personal-activity' }, gymId, timeZone);
   if (!workout || workout.date !== date) throw new AimHarderError('INVALID_ACTIVITY_RESPONSE');
   const details = resultDetailSchema.safeParse(body);
@@ -79,5 +83,5 @@ export function parseActivityDetail(body: unknown, sourceActivityId: number, dat
     if (!result.success) throw new AimHarderError('INVALID_ACTIVITY_RESPONSE');
     return { ...block, result: { ...result.data, ...resultDescription(details.data.chartData, source, sourceActivityId) } };
   });
-  return activityEntrySchema.parse({ sourceActivityId, date, timeZone, startTime: null, trainingSessionId: null, titles: workout.titles, blocks, exercises: workout.exercises });
+  return activityEntrySchema.parse({ sourceActivityId, date, timeZone, gymLinked: !noGym, startTime: null, trainingSessionId: null, titles: workout.titles, blocks, exercises: workout.exercises });
 }
