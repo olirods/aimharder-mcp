@@ -227,6 +227,45 @@ describe('saving a whole workout', () => {
   });
 });
 
+describe('saving timed sets', () => {
+  const args = { date: today, exercises: [{ exerciseId: 18, sets: [{ reps: 6, loadKg: 50 }, { seconds: 30 }, { seconds: 30 }] }] };
+  const rows = [
+    { ejerId: 18, formaReg: 4, valor1: ['6'], valor2: '50', tipoud: 0 },
+    { ejerId: 18, formaReg: 1, valor1: ['30', '30'], valor2: null, tipoud: null },
+  ];
+  async function save(stored: object) {
+    upstream.use(
+      http.post(`${app}/activity`, () => HttpResponse.text(JSON.stringify({ errors: [], id: '557' }))),
+      http.get(`${app}/activity/workout`, () => HttpResponse.json({ userId: 42, recordDate: spanish(today), ...stored })),
+    );
+    const client = await connect();
+    const preview = await client.callTool({ name: 'prepare_workout_result', arguments: args });
+    expect(preview.structuredContent).toMatchObject({ status: 'ready', exercises: [{ sets: args.exercises[0]!.sets }] });
+    const reference = (preview.structuredContent as { actionReference: string }).actionReference;
+    return client.callTool({ name: 'execute_workout_result', arguments: { actionReference: reference, confirmed: true } });
+  }
+
+  test('sends seconds as their own row without a load', async () => {
+    const result = await save({ ejerRate: rows });
+    expect(result.structuredContent).toMatchObject({ status: 'confirmed', activityId: 557 });
+    expect(JSON.parse(String(appCalls('activity')[0]!.body!.get('ejerRate')))).toEqual(rows.map(row => expect.objectContaining(row)));
+  });
+
+  test('is uncertain when the saved row does not come back as timed', async () => {
+    const result = await save({ ejerRate: [rows[0], { ...rows[1], formaReg: 4 }] });
+    expect(result.structuredContent).toMatchObject({ status: 'uncertain', activityId: 557 });
+  });
+
+  test('rejects a set that mixes seconds with repetitions or a load', async () => {
+    const client = await connect();
+    for (const set of [{ seconds: 30, loadKg: 10 }, { seconds: 30, reps: 8 }]) {
+      const preview = await client.callTool({ name: 'prepare_workout_result', arguments: { date: today, exercises: [{ exerciseId: 18, sets: [set] }] } });
+      expect(preview.isError).toBe(true);
+    }
+    expect(appCalls('activity')).toHaveLength(0);
+  });
+});
+
 describe('deleting an own activity', () => {
   let calendarIds: number[] = [];
   const detail = (id: number) => ({ userId: 42, boxId: 200, recordDate: spanish(today), publishDate: null,

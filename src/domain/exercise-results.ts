@@ -14,12 +14,16 @@ export const exerciseResultQuerySchema = z.object({
   linkToGym: z.boolean().optional().describe('Record it under the account gym. Default false: no gym, as for training done on your own.'),
 }).strict();
 export type ExerciseResultQuery = z.infer<typeof exerciseResultQuerySchema>;
+const repsSetSchema = z.object({ reps: z.number().int().min(1).max(100), loadKg: loadSchema }).strict();
+const timedSetSchema = z.object({ seconds: z.number().int().min(1).max(3600) }).strict();
+export const workoutSetSchema = z.union([repsSetSchema, timedSetSchema]);
+export type WorkoutSet = z.infer<typeof workoutSetSchema>;
 export const workoutResultQuerySchema = z.object({
   date: dateSchema.describe('Gym-local date of the workout, today or earlier.'),
   exercises: z.array(z.object({
     exerciseId: exerciseIdSchema.describe('Source exercise ID, for example from find_exercise_1rm.'),
-    sets: z.array(z.object({ reps: z.number().int().min(1).max(100), loadKg: loadSchema }).strict()).min(1).max(20)
-      .describe('The sets in the order done, each with its repetitions and load in kilograms.'),
+    sets: z.array(workoutSetSchema).min(1).max(20)
+      .describe('The sets in the order done. Each is either repetitions and load in kilograms, or a duration in seconds with no load (holds such as a plank; list each side or hold as its own set).'),
   }).strict()).min(1).max(20),
   linkToGym: exerciseResultQuerySchema.shape.linkToGym,
 }).strict();
@@ -43,23 +47,25 @@ type LatestRM = { value: string; unit: 'kg' | 'lbs' | null; sourceDate: string }
 export type WorkoutResultPreview = {
   gym: { id: string; name: string; timeZone: string };
   date: string; linkedToGym: boolean;
-  exercises: { exercise: { sourceExerciseId: number; name: string }; sets: { reps: number; loadKg: number }[]; latest1RM: LatestRM }[];
+  exercises: { exercise: { sourceExerciseId: number; name: string }; sets: WorkoutSet[]; latest1RM: LatestRM }[];
 };
 
 type Identity = { platform: string; version: string; versionApp: string };
-export type ResultRow = { ejerId: number; ejerName: string; valor1: string[]; valor2: string };
+/** formaReg 4: repetitions (valor1) at a load in kg (valor2). formaReg 1: seconds (valor1) with no load. */
+export type ResultRow = { ejerId: number; ejerName: string; formaReg: 4 | 1; valor1: string[]; valor2: string | null };
 
 /** Box sent for an activity recorded under no gym: empty. Not observed from the app; 0 gave a response that could not be read. */
 const noBox = '';
 
-/** One row per run of consecutive sets at the same load, as app activities list an exercise again when the load changes. */
+/** One row per run of consecutive sets of the same kind and load, as app activities list an exercise again when the load changes. */
 export function resultRows(exercises: WorkoutResultPreview['exercises']): ResultRow[] {
   const rows: ResultRow[] = [];
   for (const { exercise, sets } of exercises) {
     let row: ResultRow | undefined;
-    for (const { reps, loadKg } of sets) {
-      if (row?.valor2 !== String(loadKg)) rows.push(row = { ejerId: exercise.sourceExerciseId, ejerName: exercise.name, valor1: [], valor2: String(loadKg) });
-      row.valor1.push(String(reps));
+    for (const set of sets) {
+      const [formaReg, value, load] = 'seconds' in set ? [1 as const, set.seconds, null] : [4 as const, set.reps, String(set.loadKg)];
+      if (row?.formaReg !== formaReg || row.valor2 !== load) rows.push(row = { ejerId: exercise.sourceExerciseId, ejerName: exercise.name, formaReg, valor1: [], valor2: load });
+      row.valor1.push(String(value));
     }
   }
   return rows;
@@ -70,11 +76,14 @@ export const singleExercise = (preview: ExerciseResultPreview): WorkoutResultPre
   sets: Array.from({ length: preview.sets }, () => ({ reps: preview.reps, loadKg: preview.loadKg })),
 }];
 
-/** Multipart fields sent by the app for one strength block (formaReg 4, kilograms). */
+/**
+ * Multipart fields sent by the app for one strength block (formaReg 4, kilograms). Timed rows (formaReg 1) follow
+ * the encoding read back from an activity recorded in the app; their save request itself was not observed.
+ */
 export function resultForm(date: string, rows: ResultRow[], boxId: number | null, identity: Identity) {
   const exercises = rows.map(row => ({
-    ejerId: row.ejerId, ejerName: row.ejerName, ejerPic: null, formaReg: 4,
-    valor1: row.valor1, valor2: row.valor2, tipoud: 0, tipoud2: null, wodId: null, tipoWOD: 0, round: null,
+    ejerId: row.ejerId, ejerName: row.ejerName, ejerPic: null, formaReg: row.formaReg,
+    valor1: row.valor1, valor2: row.valor2, tipoud: row.formaReg === 1 ? null : 0, tipoud2: null, wodId: null, tipoWOD: 0, round: null,
   }));
   const block = { type: 6, reps: null, timecap: null, time: null, rondas: null, deleted: false, rx: false, rsel: 0, repsft: 0, sstipo: 1 };
   return {
