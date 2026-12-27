@@ -14,7 +14,8 @@ export const exerciseResultQuerySchema = z.object({
   linkToGym: z.boolean().optional().describe('Record it under the account gym. Default false: no gym, as for training done on your own.'),
 }).strict();
 export type ExerciseResultQuery = z.infer<typeof exerciseResultQuerySchema>;
-const repsSetSchema = z.object({ reps: z.number().int().min(1).max(100), loadKg: loadSchema }).strict();
+const repsSetSchema = z.object({ reps: z.number().int().min(1).max(100),
+  loadKg: loadSchema.optional().describe('Load in kilograms. Omit it only for repetitions done with no added load, such as hanging leg raises.') }).strict();
 const timedSetSchema = z.object({ seconds: z.number().int().min(1).max(3600) }).strict();
 export const workoutSetSchema = z.union([repsSetSchema, timedSetSchema]);
 export type WorkoutSet = z.infer<typeof workoutSetSchema>;
@@ -23,7 +24,7 @@ export const workoutResultQuerySchema = z.object({
   exercises: z.array(z.object({
     exerciseId: exerciseIdSchema.describe('Source exercise ID, for example from find_exercise_1rm.'),
     sets: z.array(workoutSetSchema).min(1).max(20)
-      .describe('The sets in the order done. Each is either repetitions and load in kilograms, or a duration in seconds with no load (holds such as a plank; list each side or hold as its own set).'),
+      .describe('The sets in the order done. Each is repetitions with a load in kilograms, repetitions alone when done with no added load, or a duration in seconds with no load (holds such as a plank; list each side or hold as its own set).'),
   }).strict()).min(1).max(20),
   linkToGym: exerciseResultQuerySchema.shape.linkToGym,
 }).strict();
@@ -51,21 +52,26 @@ export type WorkoutResultPreview = {
 };
 
 type Identity = { platform: string; version: string; versionApp: string };
-/** formaReg 4: repetitions (valor1) at a load in kg (valor2). formaReg 1: seconds (valor1) with no load. */
-export type ResultRow = { ejerId: number; ejerName: string; formaReg: 4 | 1; valor1: string[]; valor2: string | null };
+/** formaReg 4: repetitions (valor1) at a load in kg (valor2). formaReg 3: repetitions with no load. formaReg 1: seconds (valor1) with no load. */
+export type ResultRow = { ejerId: number; ejerName: string; formaReg: 4 | 3 | 1; valor1: string[]; valor2: string | null };
 
 /** Box sent for an activity recorded under no gym: empty. Not observed from the app; 0 gave a response that could not be read. */
 const noBox = '';
 
-/** One row per run of consecutive sets of the same kind and load, as app activities list an exercise again when the load changes. */
+/**
+ * One row per run of identical consecutive sets. AimHarder stores differing values in one row but shows it as that many
+ * sets of the first value, so app activities list an exercise again when the repetitions, seconds or load change.
+ */
 export function resultRows(exercises: WorkoutResultPreview['exercises']): ResultRow[] {
   const rows: ResultRow[] = [];
   for (const { exercise, sets } of exercises) {
     let row: ResultRow | undefined;
     for (const set of sets) {
-      const [formaReg, value, load] = 'seconds' in set ? [1 as const, set.seconds, null] : [4 as const, set.reps, String(set.loadKg)];
-      if (row?.formaReg !== formaReg || row.valor2 !== load) rows.push(row = { ejerId: exercise.sourceExerciseId, ejerName: exercise.name, formaReg, valor1: [], valor2: load });
-      row.valor1.push(String(value));
+      const [formaReg, count, load] = 'seconds' in set ? [1 as const, set.seconds, null]
+        : set.loadKg === undefined ? [3 as const, set.reps, null] : [4 as const, set.reps, String(set.loadKg)];
+      const value = String(count);
+      if (row?.formaReg !== formaReg || row.valor2 !== load || row.valor1[0] !== value) rows.push(row = { ejerId: exercise.sourceExerciseId, ejerName: exercise.name, formaReg, valor1: [], valor2: load });
+      row.valor1.push(value);
     }
   }
   return rows;
@@ -77,13 +83,14 @@ export const singleExercise = (preview: ExerciseResultPreview): WorkoutResultPre
 }];
 
 /**
- * Multipart fields sent by the app for one strength block (formaReg 4, kilograms). Timed rows (formaReg 1) follow
- * the encoding read back from an activity recorded in the app; their save request itself was not observed.
+ * Multipart fields sent by the app for one strength block (formaReg 4, kilograms). Rows with no load (timed,
+ * formaReg 1, and repetitions, formaReg 3) follow the encoding read back from activities recorded in the app; their save
+ * request itself was not observed.
  */
 export function resultForm(date: string, rows: ResultRow[], boxId: number | null, identity: Identity) {
   const exercises = rows.map(row => ({
     ejerId: row.ejerId, ejerName: row.ejerName, ejerPic: null, formaReg: row.formaReg,
-    valor1: row.valor1, valor2: row.valor2, tipoud: row.formaReg === 1 ? null : 0, tipoud2: null, wodId: null, tipoWOD: 0, round: null,
+    valor1: row.valor1, valor2: row.valor2, tipoud: row.formaReg === 4 ? 0 : null, tipoud2: null, wodId: null, tipoWOD: 0, round: null,
   }));
   const block = { type: 6, reps: null, timecap: null, time: null, rondas: null, deleted: false, rx: false, rsel: 0, repsft: 0, sstipo: 1 };
   return {

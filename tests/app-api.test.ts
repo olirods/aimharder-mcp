@@ -204,7 +204,7 @@ describe('saving a whole workout', () => {
     return { preview, result: await client.callTool({ name: 'execute_workout_result', arguments: { actionReference: reference, confirmed: true } }) };
   }
 
-  test('sends one activity with a row per load, linked to no gym by default', async () => {
+  test('sends one activity with a row per run of equal sets, linked to no gym by default', async () => {
     const { preview, result } = await save({ ejerRate: rows });
     expect(preview.structuredContent).toMatchObject({ status: 'ready', linkedToGym: false });
     expect(result.structuredContent).toMatchObject({ status: 'confirmed', activityId: 556 });
@@ -224,6 +224,51 @@ describe('saving a whole workout', () => {
     const { result } = await save({ ejerRate: rows.slice(1) });
     expect(result.structuredContent).toMatchObject({ status: 'uncertain', activityId: 556 });
     expect(appCalls('activity')).toHaveLength(1);
+  });
+});
+
+describe('saving sets that differ or carry no load', () => {
+  async function save(sets: object[], rows: object[]) {
+    upstream.use(
+      http.post(`${app}/activity`, () => HttpResponse.text(JSON.stringify({ errors: [], id: '558' }))),
+      http.get(`${app}/activity/workout`, () => HttpResponse.json({ userId: 42, recordDate: spanish(today), ejerRate: rows })),
+    );
+    const client = await connect();
+    const preview = await client.callTool({ name: 'prepare_workout_result', arguments: { date: today, exercises: [{ exerciseId: 18, sets }] } });
+    expect(preview.structuredContent).toMatchObject({ status: 'ready', exercises: [{ sets }] });
+    const reference = (preview.structuredContent as { actionReference: string }).actionReference;
+    const result = await client.callTool({ name: 'execute_workout_result', arguments: { actionReference: reference, confirmed: true } });
+    return { result, sent: JSON.parse(String(appCalls('activity')[0]!.body!.get('ejerRate'))) as unknown[] };
+  }
+
+  test('starts a new row when the repetitions change at the same load', async () => {
+    const rows = [['10'], ['8', '8'], ['7']].map(valor1 => ({ ejerId: 18, formaReg: 4, valor1, valor2: '10', tipoud: 0 }));
+    const { result, sent } = await save([10, 8, 8, 7].map(reps => ({ reps, loadKg: 10 })), rows);
+    expect(sent).toEqual(rows.map(row => expect.objectContaining(row)));
+    expect(result.structuredContent).toMatchObject({ status: 'confirmed', activityId: 558 });
+  });
+
+  test('starts a new row when the seconds change', async () => {
+    const rows = [['40'], ['30']].map(valor1 => ({ ejerId: 18, formaReg: 1, valor1, valor2: null, tipoud: null }));
+    const { sent } = await save([{ seconds: 40 }, { seconds: 30 }], rows);
+    expect(sent).toEqual(rows.map(row => expect.objectContaining(row)));
+  });
+
+  const unloaded = [
+    { ejerId: 18, formaReg: 3, valor1: ['15', '15'], valor2: null, tipoud: null },
+    { ejerId: 18, formaReg: 4, valor1: ['15'], valor2: '5', tipoud: 0 },
+  ];
+  const unloadedSets = [{ reps: 15 }, { reps: 15 }, { reps: 15, loadKg: 5 }];
+
+  test('sends repetitions with no load apart from loaded ones', async () => {
+    const { result, sent } = await save(unloadedSets, unloaded);
+    expect(sent).toEqual(unloaded.map(row => expect.objectContaining(row)));
+    expect(result.structuredContent).toMatchObject({ status: 'confirmed', activityId: 558 });
+  });
+
+  test('is uncertain when a row with no load comes back in another format', async () => {
+    const { result } = await save(unloadedSets, [{ ...unloaded[0], formaReg: 4 }, unloaded[1]!]);
+    expect(result.structuredContent).toMatchObject({ status: 'uncertain', activityId: 558 });
   });
 });
 

@@ -25,7 +25,7 @@ function savedRowsMatch(body: unknown, rows: ResultRow[]) {
   const saved = savedSchema.safeParse(body);
   return saved.success && saved.data.ejerRate?.length === rows.length && saved.data.ejerRate.every((found, index) => {
     const sent = rows[index]!;
-    // A missing formaReg is read as repetitions, so it never confirms a timed row. Number(null) is 0, as for an empty load.
+    // A missing formaReg is read as repetitions, so it never confirms a row with no load. Number(null) is 0, as for an empty load.
     return found.ejerId === sent.ejerId && (found.formaReg ?? 4) === sent.formaReg && found.valor2 === Number(sent.valor2) && found.valor1.join() === sent.valor1.map(Number).join();
   });
 }
@@ -146,7 +146,7 @@ export function prepareWorkoutResult(ctx: Context, input: WorkoutResultQuery) {
     return { status: 'ready' as const, ...preview, ...ctx.writes.issue(workoutSaving, session, preview), writeConfirmationRequired: true as const,
       notices: [
         'Preview only: nothing was saved. Show every exercise and set, the date and whether it is linked to the gym, and save only after explicit confirmation.',
-        'All exercises are saved together as one strength activity; an exercise appears once per load. Timed sets carry no load. AimHarder then derives any new RM. The reference expires after two minutes and can be used once.',
+        'All exercises are saved together as one strength activity; an exercise is listed again when its repetitions, seconds or load change between sets. Timed sets and repetitions given without loadKg carry no load. AimHarder then derives any new RM. The reference expires after two minutes and can be used once.',
       ] };
   });
 }
@@ -270,7 +270,7 @@ const previewGymSchema = z.object({ id: z.string(), name: z.string(), timeZone: 
 
 export const prepareWorkoutResultTool = defineTool({
   name: 'prepare_workout_result',
-  description: 'Preview recording a whole strength workout as ONE activity: a date (today or earlier) and, per exercise, its sets, each with repetitions and load in kilograms or with a duration in seconds and no load (planks and other holds). Use it instead of prepare_exercise_result for timed sets or when there is more than one exercise or load. Not linked to a gym unless linkToGym is true. Sends no write. Show the exact preview and obtain the account holder\'s explicit confirmation before execute_workout_result.',
+  description: 'Preview recording a whole strength workout as ONE activity: a date (today or earlier) and, per exercise, its sets, each with repetitions and load in kilograms, with repetitions alone when there is no added load (hanging leg raises, pull-ups), or with a duration in seconds and no load (planks and other holds). If the load of a loaded exercise is unknown, ask instead of omitting it. Use it instead of prepare_exercise_result for sets with no load or differing repetitions, or when there is more than one exercise or load. Not linked to a gym unless linkToGym is true. Sends no write. Show the exact preview and obtain the account holder\'s explicit confirmation before execute_workout_result.',
   inputSchema: workoutResultQuerySchema,
   outputSchema: workoutPreviewSchema.extend({ status: z.literal('ready'), gym: previewGymSchema,
     actionReference: z.string(), expiresAt: z.string(), writeConfirmationRequired: z.literal(true), notices: z.array(z.string()) }),
